@@ -57,10 +57,10 @@ export async function rest(path:string,body?:unknown,owner?:string){
   if(owner&&auth.user.id!==owner)throw Error('账号已切换，请重新打开复习。');
   return api('/rest/v1/'+path,body===undefined?'GET':'POST',body,auth.access_token);
 }
-export async function pages(path:string){
-  const rows=[];
+export async function pages<T>(path:string,owner:string){
+  const rows:T[]=[];
   for(let offset=0;;offset+=200){
-    const part=await rest(path+'&limit=200&offset='+offset);
+    const part:T[]=await rest(path+'&limit=200&offset='+offset,undefined,owner);
     rows.push(...part);if(part.length<200)return rows;
   }
 }

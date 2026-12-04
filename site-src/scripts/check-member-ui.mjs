@@ -10,9 +10,16 @@ process.env.VITE_SUPABASE_PUBLISHABLE_KEY='sb_publishable_ui_fixture';
 const out=await build({root,logLevel:'silent',build:{write:false}});
 const chunk=out.output.find(c=>c.type==='chunk'&&c.name==='reading');
 const origin='https://tsinglantssa-stu.1course.cn';
-const dom=new JSDOM('<!doctype html><div id="root"></div>',{url:'https://example.github.io/reading/?collect=1',runScripts:'outside-only'});
+const dom=new JSDOM('<!doctype html><div id="root"></div>',{url:'https://example.github.io/reading/?collect=1',runScripts:'outside-only',pretendToBeVisual:true});
 const w=dom.window;
 Object.defineProperty(w,'crypto',{value:webcrypto});
+let copied='';
+Object.defineProperty(w.navigator,'clipboard',{value:{writeText:async text=>{copied=text;}}});
+Object.assign(w.HTMLDialogElement.prototype,{
+  showModal(){this.open=true;},
+  close(){this.open=false;this.dispatchEvent(new w.Event('close'));}
+});
+Object.assign(w,{scrollTo:()=>{}});
 Object.assign(w,{TextEncoder,TextDecoder,AbortSignal,fetch:async()=>{throw Error('Unexpected request');}});
 const posted=[];
 w.opener={closed:false,postMessage:(data,target)=>{assert.equal(target,origin);posted.push(data);}};
@@ -20,6 +27,14 @@ let agreed=false,registered=false;
 const signup=[];
 const secondHash='b'.repeat(64);
 const tickets=[];
+const mockBank=[2,10,11].map(week=>({question_id:week,version:1,content:{
+  source_type:'周测',source_name:'雅思阅读周测 '+week,assignment_group:'',passage_code:`Week ${week} P1`,
+  passage_title:'Test passage '+week,article_id:'article-'+week,question_number:'1',original_number:'1',
+  question_type:'选择题',question:'Fixture question',full_context:'',options:{A:'First',B:'Second'},
+  correct_answer_raw:['A'],correct_answer:'A',points:1,group_id:week,image_urls:[]
+}}));
+let unblockBank;
+const bankGate=new Promise(resolve=>{unblockBank=resolve;});
 w.fetch=async(input,opts)=>{
   const path=new URL(input).pathname;
   if(path.endsWith('/signup')){
@@ -29,6 +44,11 @@ w.fetch=async(input,opts)=>{
     assert.match(registration.data.reading_claim,/^[a-f0-9-]{36}$/);
     assert.match(registration.password,/^\w{5}(-\w{5}){3}$/);
     signup.push(registration);registered=true;
+    return Response.json({access_token:'test',refresh_token:'test',expires_in:3600,user:{id:'user-a'}});
+  }
+  if(path.endsWith('/token')){
+    assert.equal(new URL(input).searchParams.get('grant_type'),'password');
+    assert.equal(JSON.parse(opts.body).password,signup[0].password);
     return Response.json({access_token:'test',refresh_token:'test',expires_in:3600,user:{id:'user-a'}});
   }
   if(path.endsWith('/reading_consents')){
@@ -44,6 +64,10 @@ w.fetch=async(input,opts)=>{
     assert.equal(claim.body_hash,secondHash);
     return Response.json('fixture-ticket');
   }
+  if(path.endsWith('/reading_answers'))return Response.json(mockBank.map(q=>({report_id:q.question_id,question_id:q.question_id,version:1,answer:['B'],score:0,status:'答错',imported_at:'2026-12-04T00:00:00Z'})));
+  if(path.endsWith('/reading_questions')){await bankGate;return Response.json(mockBank);}
+  if(path.endsWith('/reading_articles'))return Response.json(mockBank.map(q=>({content:{id:q.content.article_id,title:q.content.passage_title,paragraphs:[{label:'A',text:'Fixture paragraph.'}]}})));
+  if(path.endsWith('/reading_progress'))return Response.json([]);
   throw Error('Unexpected request '+path);
 };
 const tick=()=>new Promise(r=>setTimeout(r,15));
@@ -66,21 +90,31 @@ await until(()=>posted.some(p=>p.type==='reading-ready'));
 assert(!button('领取账号和恢复密钥'));
 const hash='a'.repeat(64);
 message({type:'reading-preview',reports:[{hash,count:3,report:17},{hash:secondHash,count:6,report:19}]});
-await until(()=>button('同意暂存并首次导入'));
+await until(()=>button('创建账号'));
 assert(w.document.body.textContent.includes('2 份报告、9 道题'));
-button('同意暂存并首次导入').click();
+assert(!w.document.getElementById('restore'));
+button('已有恢复密钥').click();
+await until(()=>w.document.getElementById('restore')&&w.document.body.textContent.includes('原来的错题本'));
+button('第一次导入').click();
+await until(()=>button('创建账号'));
+button('创建账号').click();
 await until(()=>posted.some(p=>p.type==='reading-stage'));
 assert.equal(signup.length,0);
 message({type:'reading-staged',hash,count:3});
-await until(()=>button('领取账号和恢复密钥'));
-button('领取账号和恢复密钥').click();
-await until(()=>button('同意并继续'));
-assert(button('同意并继续').disabled);
-assert.equal(w.document.querySelector('code').textContent,signup[0].password);
-button('我已保存密钥').click();
+await until(()=>button('同意协议并导入'));
+assert(button('同意协议并导入').disabled);
+assert(!w.document.body.textContent.includes(signup[0].password));
+const sessionBeforeCopy=w.sessionStorage.getItem('reading-supabase-session');
+button('复制密钥').click();
+await until(()=>w.document.body.textContent.includes('已复制'));
+assert.equal(copied,signup[0].password);
+assert.equal(w.sessionStorage.getItem('reading-supabase-session'),sessionBeforeCopy);
+assert(button('同意协议并导入').disabled);
+assert.equal(w.location.search,'?collect=1');
+assert(!button('退出登录'));
 w.document.querySelector('input[type=checkbox]').click();
-await until(()=>!button('同意并继续').disabled);
-button('同意并继续').click();
+await until(()=>!button('同意协议并导入').disabled);
+button('同意协议并导入').click();
 await until(()=>posted.some(p=>p.type==='reading-permit'&&p.hash===secondHash));
 message({type:'reading-error',hash:secondHash,message:'批量写入暂时失败，请重试。'});
 await until(()=>button('继续导入')&&!button('继续导入').disabled);
@@ -92,8 +126,39 @@ await until(()=>button('进入我的复习'));
 assert.deepEqual(tickets,[secondHash,secondHash]);
 assert(w.document.body.textContent.includes('已导入 9 道题'));
 assert(agreed);
-button('退出账号').click();
+button('进入我的复习').click();
+await until(()=>w.document.querySelector('progress')?.value===2);
+assert.equal(w.document.querySelector('progress').max,4);
+unblockBank();
+await until(()=>button('选题'));
+button('选题').click();
+await until(()=>w.document.querySelectorAll('.exercise-row').length===3);
+assert.deepEqual([...w.document.querySelectorAll('.exercise-info strong')].map(el=>el.textContent),['Test passage 11','Test passage 10','Test passage 2']);
+button('我的账号').click();
+await until(()=>w.document.querySelector('.account-dialog[open]'));
+assert.equal(w.location.pathname,'/reading/');
+w.document.querySelector('[aria-label="关闭账号窗口"]').click();
+await until(()=>!w.document.querySelector('.account-dialog[open]'));
+assert.equal(w.document.querySelectorAll('.exercise-row').length,3);
+button('我的账号').click();
+await until(()=>w.document.querySelector('.account-dialog[open]'));
+button('退出登录').click();
 await until(()=>!w.sessionStorage.getItem('reading-supabase-session'));
 assert(!w.document.querySelector('code'));
+
+const returnVisit=new JSDOM('<!doctype html><div id="root"></div>',{url:'https://example.github.io/reading/',runScripts:'outside-only'});
+const returning=returnVisit.window;
+Object.defineProperty(returning,'crypto',{value:webcrypto});
+Object.assign(returning,{TextEncoder,TextDecoder,AbortSignal,fetch:w.fetch});
+returning.eval(chunk.code);
+await until(()=>returning.document.getElementById('restore'));
+const input=returning.document.getElementById('restore');
+Object.getOwnPropertyDescriptor(returning.HTMLInputElement.prototype,'value').set.call(input,signup[0].password);
+input.dispatchEvent(new returning.Event('input',{bubbles:true}));
+await until(()=>!returning.document.querySelector('.member-login button').disabled);
+returning.document.querySelector('.member-login button').click();
+await until(()=>returning.document.querySelector('.app-shell'));
+assert.equal(returning.location.pathname,'/reading/');
+returnVisit.window.close();
 dom.window.close();
-console.log('Production entry passed drag link, preview, first direct-write acknowledgement, signup, key, consent, logout. HTTP simulated.');
+console.log('Passed mode selection, copy without navigation, consent, retry, load progress, descending weeks, account dialog, and direct return login. HTTP simulated.');

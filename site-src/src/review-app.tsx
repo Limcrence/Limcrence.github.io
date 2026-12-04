@@ -1,9 +1,10 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {ArrowLeft,BookOpen,Check,Download,LockKeyhole,MoreHorizontal,Upload} from 'lucide-react';
+import {ArrowLeft,BookOpen,Check,Download,LockKeyhole,MoreHorizontal,Upload,UserRound,X} from 'lucide-react';
 import {Practice} from './practice';
 import {DailyDashboard} from './daily-dashboard';
 import {ExerciseLibrary,initialFilters} from './exercise-library';
 import {CloudSync} from './cloud-sync';
+import {RecoveryKey} from './recovery-key';
 import {applyOperation,mergeProgress,PROGRESS_KEY,validateRecords} from './lib/progress';
 import type {Library,Origin,Progress,Question,SaveOperation} from './lib/types';
 import type {SyncIdentity} from './lib/sync-crypto';
@@ -21,7 +22,7 @@ export function initializeLibrary(value:Library){
 }
 type Session=ReadingSession;
 
-export default function ReviewApp({lock,syncIdentity,accountId}:{lock:()=>void;syncIdentity:SyncIdentity;accountId?:string}){
+export default function ReviewApp({lock,syncIdentity,accountId,recoveryKey}:{lock:()=>void;syncIdentity:SyncIdentity;accountId?:string;recoveryKey?:string}){
   const scoped=(key:string)=>accountId ? 'reading-account:'+accountId+':'+key : key;
   const [progress,setProgress]=useState<Progress>({});
   const [ready,setReady]=useState(false);
@@ -32,6 +33,7 @@ export default function ReviewApp({lock,syncIdentity,accountId}:{lock:()=>void;s
   const [fontSize,setFontSize]=useState(17);
   const [toast,setToast]=useState("");
   const [view,setView]=useState<'today'|'library'>('today');
+  const [accountOpen,setAccountOpen]=useState(false);
   const [filters,setFilters]=useState(initialFilters);
   const libraryScroll=useRef(0);
   const [study,setStudy]=useState<StudyState>(()=>createStudy());
@@ -41,6 +43,7 @@ export default function ReviewApp({lock,syncIdentity,accountId}:{lock:()=>void;s
   const positionRef=useRef<ReadingSession|null>(null);
   const engineRef=useRef<SyncEngine|null>(null);
   const toolsRef=useRef<HTMLDetailsElement>(null);
+  const accountDialog=useRef<HTMLDialogElement>(null);
   const importRef=useRef<HTMLInputElement>(null);
   const persist=useCallback((next:Progress,notify=true)=>{
     progressRef.current=next;setProgress(next);
@@ -186,7 +189,16 @@ export default function ReviewApp({lock,syncIdentity,accountId}:{lock:()=>void;s
       <div className="header-actions">
         {syncStatus}
         <CloudSync identity={syncIdentity} ready={ready&&!loadError} engineRef={engineRef} getSnapshot={getSnapshot} applySnapshot={applyCloud} validate={validateCloud}/>
-        <details className="tools-menu" ref={toolsRef} data-popover><summary className="icon-button" aria-label="更多操作"><MoreHorizontal size={21}/></summary><div className="dropdown"><a href="/">个人空间</a><button onClick={lock}><LockKeyhole size={16}/>锁定</button><button onClick={exportBackup} disabled={!ready}><Download size={16}/>导出备份</button><button onClick={()=>{importRef.current?.click();toolsRef.current?.removeAttribute('open');}} disabled={!ready}><Upload size={16}/>导入备份</button></div></details>
+        <details className="tools-menu" ref={toolsRef} data-popover><summary className="icon-button" aria-label="更多操作"><MoreHorizontal size={21}/></summary><div className="dropdown">
+          {accountId?<button onClick={()=>{toolsRef.current?.removeAttribute('open');setAccountOpen(true);accountDialog.current?.showModal();}}><UserRound size={16}/>我的账号</button>:<button onClick={lock}><LockKeyhole size={16}/>锁定</button>}
+          <button onClick={exportBackup} disabled={!ready}><Download size={16}/>导出备份</button><button onClick={()=>{importRef.current?.click();toolsRef.current?.removeAttribute('open');}} disabled={!ready}><Upload size={16}/>导入备份</button>
+        </div></details>
+        {accountId&&<dialog ref={accountDialog} className="account-dialog" aria-labelledby="reading-account-title" onClose={()=>{setAccountOpen(false);toolsRef.current?.querySelector('summary')?.focus();}}>
+          <header><h2 id="reading-account-title">我的账号</h2><button className="icon-button" aria-label="关闭账号窗口" onClick={()=>accountDialog.current?.close()}><X size={18}/></button></header>
+          {accountOpen&&recoveryKey&&<RecoveryKey value={recoveryKey}/>}
+          <p>退出后，可用恢复密钥重新打开错题本。</p>
+          <button className="button" onClick={()=>{accountDialog.current?.close();lock();}}>退出登录</button>
+        </dialog>}
         <input ref={importRef} type="file" accept=".json,application/json" className="visually-hidden" onChange={e=>{if(e.target.files?.[0])void importBackup(e.target.files[0]);e.target.value='';}}/>
       </div>
     </header>

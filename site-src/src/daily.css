@@ -14,7 +14,7 @@
 .progress-track { height: 5px; overflow: hidden; border-radius: 5px; background: #eef3e8; }
 .progress-track > i { display: block; height: 100%; border-radius: 5px; background: #86a66e; transition: width .2s; }
 .today-breakdown { font-size: 12px; color: #8b9c7a; margin: 19px 0 25px; }
-.daily-start { width: 100%; min-height: 48px; justify-content: space-between; padding: 12px 17px; font-size: 13px; }
+.daily-start { min-height: 40px; gap: 13px; padding: 8px 13px; font-size: 13px; }
 .week-strip { display: flex; align-items: center; gap: 30px; padding: 25px 11px; border-bottom: 1px solid #e3e9dc; }
 .week-strip > span { color: #9ba68e; font-size: 10px; white-space: nowrap; }
 .week-dots { display: flex; flex: 1; justify-content: space-between; gap: 8px; }

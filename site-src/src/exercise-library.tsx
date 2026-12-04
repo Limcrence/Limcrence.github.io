@@ -2,12 +2,22 @@ import {useMemo} from 'react';
 import {ArrowRight,Search,SlidersHorizontal,X} from 'lucide-react';
 import {passagePart} from './lib/progress';
 import {displayNumber,shortSource} from './lib/grading';
-import type {Library,Progress,Question} from './lib/types';
+import type {Exercise,Library,Progress,Question} from './lib/types';
 import type {ReadingSession} from './lib/snapshot';
 
 export type LibraryFilters={tab:'learning'|'blank'|'mastered'|'all';part:string;source:string;sourceName:string;type:string;origin:string;search:string};
 export const initialFilters:LibraryFilters={tab:'learning',part:'all',source:'all',sourceName:'all',type:'all',origin:'all',search:''};
 const isWrong=(q:Question)=>['答错','部分正确'].includes(q.status);
+const weekNumber=(exercise:Exercise)=>Number(exercise.source_name.match(/周测\s*(?:第\s*)?(\d+)/)?.[1]??0);
+
+function orderWeekly(exercises:Exercise[]){
+  const weekly=exercises.filter(e=>e.source_type==='周测').sort((a,b)=>
+    weekNumber(b)-weekNumber(a)||b.date.localeCompare(a.date)||
+    Number(b.id.split('-')[0])-Number(a.id.split('-')[0])||
+    a.passage_code.localeCompare(b.passage_code,'zh-CN',{numeric:true}));
+  let next=0;
+  return exercises.map(e=>e.source_type==='周测'?weekly[next++]:e);
+}
 
 export function ExerciseLibrary({library,progress,filters,onFilters,lastSession,ready,onPick}:{
   library:Library;progress:Progress;filters:LibraryFilters;onFilters:(f:LibraryFilters)=>void;
@@ -28,7 +38,8 @@ export function ExerciseLibrary({library,progress,filters,onFilters,lastSession,
   }),[library,progress,filters]);
   const byExercise=new Map<string,Question[]>();
   for(const q of matches){const rows=byExercise.get(q.exercise_id)||[];rows.push(q);byExercise.set(q.exercise_id,rows);}
-  const exercises=library.exercises.filter(e=>byExercise.has(e.id));
+  const ordered=useMemo(()=>orderWeekly(library.exercises),[library.exercises]);
+  const exercises=ordered.filter(e=>byExercise.has(e.id));
   const tabs:[LibraryFilters['tab'],string,number][]=[
     ['learning','错题',library.questions.filter(q=>isWrong(q)&&progress[q.id]?.state!=='mastered').length],
     ['blank','未做',library.questions.filter(q=>q.status==='未作答'&&progress[q.id]?.state!=='mastered').length],
@@ -50,7 +61,7 @@ export function ExerciseLibrary({library,progress,filters,onFilters,lastSession,
         <summary><SlidersHorizontal size={15}/>筛选{filterCount>0&&<span>{filterCount}</span>}</summary>
         <div className="filter-fields">
           <label>来源<select aria-label="按来源筛选" value={filters.source} onChange={e=>onFilters({...filters,source:e.target.value,sourceName:'all'})}><option value="all">全部来源</option>{[...new Set(library.exercises.map(e=>e.source_type))].map(s=><option key={s}>{s}</option>)}</select></label>
-          <label>练习<select aria-label="按练习筛选" value={filters.sourceName} onChange={e=>change('sourceName',e.target.value)}><option value="all">全部练习</option>{[...new Set(library.exercises.filter(e=>filters.source==='all'||e.source_type===filters.source).map(e=>e.source_name))].map(s=><option key={s} value={s}>{s.replace('26-27学年雅思阅读教材（Vivian）','教材专项练习')}</option>)}</select></label>
+          <label>练习<select aria-label="按练习筛选" value={filters.sourceName} onChange={e=>change('sourceName',e.target.value)}><option value="all">全部练习</option>{[...new Set(ordered.filter(e=>filters.source==='all'||e.source_type===filters.source).map(e=>e.source_name))].map(s=><option key={s} value={s}>{s.replace('26-27学年雅思阅读教材（Vivian）','教材专项练习')}</option>)}</select></label>
           <label>题型<select aria-label="按题型筛选" value={filters.type} onChange={e=>change('type',e.target.value)}><option value="all">全部题型</option>{[...new Set(library.questions.map(q=>q.question_type))].map(t=><option key={t}>{t}</option>)}</select></label>
           <label>原作答<select aria-label="按原作答情况筛选" value={filters.origin} onChange={e=>change('origin',e.target.value)}><option value="all">全部</option><option value="serious">认真作答</option><option value="rushed">赶时间蒙答</option><option value="unknown">未标记</option></select></label>
           {filterCount>0&&<button className="text-button" onClick={()=>onFilters({...filters,source:'all',sourceName:'all',type:'all',origin:'all'})}>重置筛选</button>}

@@ -1,11 +1,16 @@
 import {pages} from './account';
 import type {Article,Exercise,Library,Question} from './types';
 type Attempt={report_id:number;question_id:number;version:number;answer:string[];status:string;score:number;imported_at:string};
-export async function loadLibrary(){
+export async function loadLibrary(owner:string,onPartLoaded:()=>void){
+  const load=async <T>(path:string)=>{
+    const rows=await pages<T>(path,owner);
+    onPartLoaded();
+    return rows;
+  };
   const [attempts,bank,articles]=await Promise.all([
-    pages('reading_answers?select=*&order=report_id,question_id') as Promise<Attempt[]>,
-    pages('reading_questions?select=question_id,version,content&order=question_id,version') as Promise<{question_id:number;version:number;content:Question}[]>,
-    pages('reading_articles?select=content&order=id') as Promise<{content:Article}[]>
+    load<Attempt>('reading_answers?select=report_id,question_id,version,answer,status,score,imported_at&order=report_id,question_id'),
+    load<{question_id:number;version:number;content:Question}>('reading_questions?select=question_id,version,content&order=question_id,version'),
+    load<{content:Article}>('reading_articles?select=content&order=id')
   ]);
   const byId=new Map(bank.map(q=>[q.question_id+'@'+q.version,q.content]));
   const questions:Question[]=[],exercises=new Map<string,Exercise>();
