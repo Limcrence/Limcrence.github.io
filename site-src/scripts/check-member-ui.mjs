@@ -18,6 +18,8 @@ const posted=[];
 w.opener={closed:false,postMessage:(data,target)=>{assert.equal(target,origin);posted.push(data);}};
 let agreed=false,registered=false;
 const signup=[];
+const secondHash='b'.repeat(64);
+const tickets=[];
 w.fetch=async(input,opts)=>{
   const path=new URL(input).pathname;
   if(path.endsWith('/signup')){
@@ -34,6 +36,13 @@ w.fetch=async(input,opts)=>{
     assert.equal(opts.headers.Authorization,'Bearer test');
     if(opts.method==='POST'){agreed=true;return new Response(null,{status:201});}
     return Response.json(agreed?[{version:'2026-12-02'}]:[]);
+  }
+  if(path.endsWith('/reading_ticket')){
+    assert(agreed);
+    const claim=JSON.parse(opts.body);
+    tickets.push(claim.body_hash);
+    assert.equal(claim.body_hash,secondHash);
+    return Response.json('fixture-ticket');
   }
   throw Error('Unexpected request '+path);
 };
@@ -56,8 +65,9 @@ w.eval(chunk.code);
 await until(()=>posted.some(p=>p.type==='reading-ready'));
 assert(!button('领取账号和恢复密钥'));
 const hash='a'.repeat(64);
-message({type:'reading-preview',hash,count:3,report:17});
+message({type:'reading-preview',reports:[{hash,count:3,report:17},{hash:secondHash,count:6,report:19}]});
 await until(()=>button('同意暂存并首次导入'));
+assert(w.document.body.textContent.includes('2 份报告、9 道题'));
 button('同意暂存并首次导入').click();
 await until(()=>posted.some(p=>p.type==='reading-stage'));
 assert.equal(signup.length,0);
@@ -71,7 +81,16 @@ button('我已保存密钥').click();
 w.document.querySelector('input[type=checkbox]').click();
 await until(()=>!button('同意并继续').disabled);
 button('同意并继续').click();
+await until(()=>posted.some(p=>p.type==='reading-permit'&&p.hash===secondHash));
+message({type:'reading-error',hash:secondHash,message:'批量写入暂时失败，请重试。'});
+await until(()=>button('继续导入')&&!button('继续导入').disabled);
+assert(w.document.body.textContent.includes('已导入 1 / 2 份报告'));
+button('继续导入').click();
+await until(()=>posted.filter(p=>p.type==='reading-permit').length===2);
+message({type:'reading-done',hash:secondHash,count:6});
 await until(()=>button('进入我的复习'));
+assert.deepEqual(tickets,[secondHash,secondHash]);
+assert(w.document.body.textContent.includes('已导入 9 道题'));
 assert(agreed);
 button('退出账号').click();
 await until(()=>!w.sessionStorage.getItem('reading-supabase-session'));

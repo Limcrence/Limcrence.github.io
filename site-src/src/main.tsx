@@ -12,40 +12,51 @@ import './daily.css';
 import './membership.css';
 
 type Preview={hash:string;report:number;count:number};
+type Receipt={hash:string;type:'reading-staged'|'reading-done';count:number;resolve:()=>void;reject:(error:Error)=>void};
+function validPreview(value:unknown):value is Preview {
+  if(!value||typeof value!=='object')return false;
+  const item=value as Preview;
+  return typeof item.hash==='string'&&/^[a-f0-9]{64}$/.test(item.hash)&&Number.isSafeInteger(item.report)&&item.report>0&&Number.isInteger(item.count)&&item.count>0&&item.count<=1000;
+}
 const pairing=new URLSearchParams(location.search).has('collect') && !!window.opener;
 const settings={page:new URL('?collect=1',location.href).href,url,anon};
-const bookmark='javascript:'+encodeURIComponent('void (function(){'+collector.replace(/^export /gm,'')+'\ncollect('+JSON.stringify(settings)+',readSections);})()');
+const bookmark='javascript:'+encodeURIComponent('void (function(){'+collector.replace(/^export /gm,'')+'\ncollect('+JSON.stringify(settings)+',readSections,discoverReports);})()');
 
 function Gate(){
   const [auth,setAuth]=useState(session),[accepted,setAccepted]=useState(false),[agree,setAgree]=useState(false);
   const [key,setKey]=useState(''),[issued,setIssued]=useState(()=>session()?(sessionStorage.getItem('reading-pending-key')||''):'');
-  const [preview,setPreview]=useState<Preview|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+  const [batch,setBatch]=useState<Preview[]>([]),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+  const preview=batch[0];
   const [identity,setIdentity]=useState<SyncIdentity|null>(null),[writing,setWriting]=useState(false);
   const [finished,setFinished]=useState(false);
   const [imported,setImported]=useState<number|null>(null);
+  const [progress,setProgress]=useState(0);
   const [staged,setStaged]=useState(()=>sessionStorage.getItem('reading-staged')==='yes');
   const claimKey='reading-import-claim';
-  const expected=useRef(''),lock=useRef(false);
-  const writeTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  const receipt=useRef<Receipt|null>(null),lock=useRef(false),completed=useRef(new Set<string>());
+  const firstImport=useRef(false);
   useEffect(()=>{
     if(!pairing)return;
     const parent=window.opener;
     function receive(e:MessageEvent){
       if(e.origin!==SCHOOL || e.source!==parent)return;
       const d=e.data;
-      if(d?.type==='reading-preview'&&/^[a-f0-9]{64}$/.test(d.hash)&&Number.isSafeInteger(d.report)&&d.report>0&&Number.isInteger(d.count)&&d.count>0&&d.count<=1000){
-        setPreview({hash:d.hash,count:d.count,report:d.report});
+      if(d?.type==='reading-preview'){
+        const reports:unknown[]=Array.isArray(d.reports)?d.reports:[d];
+        if(reports.length&&reports.every(validPreview)&&new Set(reports.map(item=>item.report)).size===reports.length){
+          setBatch(reports.map(({hash,report,count})=>({hash,report,count})));
+        }
       }else if(d?.type==='reading-error'){
-        clearTimeout(writeTimer.current);setWriting(false);setMessage(String(d.message).slice(0,240));
-      }else if(d?.type==='reading-staged'&&expected.current&&expected.current===d.hash){
-        clearTimeout(writeTimer.current);setWriting(false);expected.current='';sessionStorage.setItem('reading-staged','yes');setStaged(true);
-      }else if(d?.type==='reading-done'&&expected.current&&expected.current===d.hash&&Number.isInteger(d.count)&&d.count>0&&d.count<=1000){
-        clearTimeout(writeTimer.current);expected.current='';setWriting(false);setPreview(null);setFinished(true);setImported(d.count);
+        const error=String(d.message).slice(0,240);
+        if(receipt.current && (!d.hash||d.hash===receipt.current.hash))receipt.current.reject(Error(error));
+        else if(!d.hash)setMessage(error);
+      }else if(receipt.current&&d?.type===receipt.current.type&&d.hash===receipt.current.hash&&d.count===receipt.current.count){
+        receipt.current.resolve();
       }
     }
     window.addEventListener('message',receive);
     parent.postMessage({type:'reading-ready'},SCHOOL);
-    return ()=>{window.removeEventListener('message',receive);clearTimeout(writeTimer.current);};
+    return ()=>{window.removeEventListener('message',receive);receipt.current?.reject(Error('导入窗口已关闭。'));};
   },[]);
   useEffect(()=>{
     let alive=true;
@@ -69,7 +80,13 @@ function Gate(){
     const material=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('review-notes/'+code)));
     sessionStorage.setItem('reading-material:'+signed.user.id,JSON.stringify([...material]));
     if(!create){sessionStorage.removeItem('reading-pending-key');setIssued('');}
-    if(create){setIssued(code);setPreview(null);setFinished(true);setStaged(false);sessionStorage.removeItem('reading-staged');sessionStorage.removeItem(claimKey);}
+    if(create){
+      firstImport.current=true;
+      const stagedHash=sessionStorage.getItem('reading-staged-hash');
+      if(stagedHash)completed.current.add(stagedHash);
+      setProgress(batch.filter(item=>completed.current.has(item.hash)).length);
+      setIssued(code);setStaged(false);sessionStorage.removeItem('reading-staged');sessionStorage.removeItem('reading-staged-hash');sessionStorage.removeItem(claimKey);
+    }
     setAuth(signed);setKey('');
   }
   async function terms(){
@@ -78,26 +95,48 @@ function Gate(){
       if(!(await rest('reading_consents?select=version&version=eq.'+TERMS)).length)throw e;
     }
     setAccepted(true);
+    if(firstImport.current&&batch.length)await upload(auth.user.id);
+  }
+  function send(item:Preview,type:Receipt['type'],request:Record<string,string>){
+    if(!pairing||window.opener.closed)throw Error('请回到学校首页，再点一次书签。');
+    return new Promise<void>((resolve,reject)=>{
+      const timeout=setTimeout(()=>fail(Error('未收到导入确认。已保存的报告会保留，请重试。')),35000);
+      function clear(){clearTimeout(timeout);receipt.current=null;}
+      function fail(error:Error){clear();reject(error);}
+      receipt.current={...item,type,resolve:()=>{clear();resolve();},reject:fail};
+      window.opener.postMessage({...request,hash:item.hash},SCHOOL);
+    });
   }
   async function stage(){
     if(!configured)throw Error('暂时无法连接错题本，请稍后再试。');
-    if(!preview||!pairing||window.opener.closed)throw Error('请返回学校报告重新点击书签。');
-    const claim=crypto.randomUUID();
+    if(!preview)throw Error('请回到学校首页，再点一次书签。');
+    const claim=sessionStorage.getItem(claimKey)||crypto.randomUUID();
     sessionStorage.setItem(claimKey,claim);
     const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(claim));
     const claimHash=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
-    expected.current=preview.hash;
-    window.opener.postMessage({type:'reading-stage',hash:preview.hash,claimHash},SCHOOL);
-    setWriting(true);clearTimeout(writeTimer.current);
-    writeTimer.current=setTimeout(()=>{setWriting(false);setMessage('未收到首次导入确认，请重新点击学校页的书签。');},35000);
+    setWriting(true);
+    try{
+      await send(preview,'reading-staged',{type:'reading-stage',claimHash});
+      sessionStorage.setItem('reading-staged','yes');
+      sessionStorage.setItem('reading-staged-hash',preview.hash);
+      setStaged(true);
+    }finally{setWriting(false);}
   }
-  async function upload(){
-    if(!preview||!accepted||!pairing||window.opener.closed)throw Error('请返回学校报告，重新点击采集书签。');
-    const pass=await rest('rpc/reading_ticket',{body_hash:preview.hash});
-    expected.current=preview.hash;
-    window.opener.postMessage({type:'reading-permit',hash:preview.hash,pass},SCHOOL);
-    setWriting(true);clearTimeout(writeTimer.current);
-    writeTimer.current=setTimeout(()=>{setWriting(false);setMessage('未收到确认。可重试，同一份报告会更新原有记录。');},35000);
+  async function upload(owner:string){
+    if(!batch.length||!pairing||window.opener.closed)throw Error('请回到学校首页，再点一次书签。');
+    setWriting(true);
+    try{
+      for(const item of batch){
+        if(completed.current.has(item.hash))continue;
+        const pass=await rest('rpc/reading_ticket',{body_hash:item.hash},owner);
+        await send(item,'reading-done',{type:'reading-permit',pass});
+        completed.current.add(item.hash);
+        setProgress(n=>n+1);
+      }
+      setImported(batch.reduce((total,item)=>total+item.count,0));
+      setBatch([]);setFinished(true);
+      window.opener.postMessage({type:'reading-finished'},SCHOOL);
+    }finally{setWriting(false);}
   }
   async function openReview(){
     if(!auth||!accepted)return;
@@ -111,12 +150,13 @@ function Gate(){
   }
   function logout(){
     if(auth)sessionStorage.removeItem('reading-material:'+auth.user.id);
-    sessionStorage.removeItem('reading-staged');sessionStorage.removeItem(claimKey);setStaged(false);signOut();setAuth(null);setIdentity(null);setKey('');setIssued('');setAgree(false);setAccepted(false);setMessage('');setFinished(false);setImported(null);
+    sessionStorage.removeItem('reading-staged');sessionStorage.removeItem('reading-staged-hash');sessionStorage.removeItem(claimKey);setStaged(false);signOut();setAuth(null);setIdentity(null);setKey('');setIssued('');setAgree(false);setAccepted(false);setMessage('');setFinished(false);setImported(null);setProgress(0);completed.current.clear();firstImport.current=false;
   }
   if(auth&&identity)return <><ReviewApp accountId={auth.user.id} syncIdentity={identity} lock={logout}/>{message&&<aside className="member-notice" role="status">{message}<button onClick={()=>setMessage('')}>关闭</button></aside>}</>;
   const waiting=pairing&&!preview&&!finished&&!staged&&!message;
   const showGuide=!pairing&&!preview&&!staged&&!finished&&!issued&&(!auth||accepted);
   const title=preview||waiting||staged||imported!==null?'导入阅读报告':'阅读错题本';
+  const questionCount=batch.reduce((total,item)=>total+item.count,0);
   return <main className="member">
     <header className="member-header"><a className="unlock-back" href="/"><ArrowLeft size={15}/>个人空间</a></header>
     <div className={'member-layout'+(showGuide?'':' member-layout--single')}>
@@ -126,12 +166,12 @@ function Gate(){
         {waiting&&<p role="status">正在读取学校报告，请保持两个页面打开。</p>}
         {imported!==null&&<p className="member-step" role="status">已导入 {imported} 道题。</p>}
         {preview&&!auth&&!staged&&<div className="member-step">
-          <p>这份报告有 <strong>{preview.count} 道题</strong>。首次导入会暂存作答和分数，请在 10 分钟内领取密钥。</p>
+          <p>找到 <strong>{batch.length} 份报告、{questionCount} 道题</strong>。先暂存一份作答，请在 10 分钟内领取密钥，同意协议后继续导入。</p>
           <button className="button primary" disabled={busy||writing} onClick={()=>void run(stage)}>{writing?'正在导入…':'同意暂存并首次导入'}</button>
         </div>}
         {!auth&&staged&&<div className="member-step">
           <button className="button primary" disabled={busy} onClick={()=>void run(()=>enter(true))}>领取账号和恢复密钥</button>
-          <button className="member-quiet" disabled={busy} onClick={()=>{sessionStorage.removeItem(claimKey);sessionStorage.removeItem('reading-staged');setStaged(false);setPreview(null);setMessage('请回到学校成绩页，再点一次书签。');}}>重新读取报告</button>
+          <button className="member-quiet" disabled={busy} onClick={()=>{sessionStorage.removeItem(claimKey);sessionStorage.removeItem('reading-staged');sessionStorage.removeItem('reading-staged-hash');setStaged(false);setBatch([]);setMessage('请回到学校首页，再点一次书签。');}}>重新读取报告</button>
         </div>}
         {!auth&&!waiting&&<div className="member-step member-login"><form onSubmit={e=>{e.preventDefault();void run(()=>enter(false));}}>
           <label htmlFor="restore">{preview||staged?'已有账号？输入恢复密钥':'恢复密钥'}</label>
@@ -150,8 +190,8 @@ function Gate(){
           <button className="button primary" disabled={!agree||busy} onClick={()=>void run(terms)}>同意并继续</button>
         </section>}
         {auth&&accepted&&!waiting&&<div className="member-step">
-          {preview&&<p>这份报告有 <strong>{preview.count} 道题</strong>。</p>}
-          {preview?<button className="button primary" disabled={busy||writing||!!issued} onClick={()=>void run(upload)}>{writing?'正在导入…':'导入我的错题本'}</button>:
+          {preview&&<p role="status">{progress?`已导入 ${progress} / ${batch.length} 份报告`:`找到 ${batch.length} 份报告、${questionCount} 道题`}。</p>}
+          {preview?<button className="button primary" disabled={busy||writing} onClick={()=>void run(()=>upload(auth.user.id))}>{writing?'正在导入…':progress?'继续导入':'全部导入'}</button>:
             <button className="button primary" disabled={busy||!!issued} onClick={()=>void run(openReview)}>进入我的复习 <ArrowRight size={16}/></button>}
         </div>}
         {message&&<p role="status" className="member-message">{message}</p>}
