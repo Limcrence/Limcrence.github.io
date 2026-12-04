@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,type MutableRefObject} from 'react';
 import {Cloud,CloudOff,Check,LoaderCircle,X,Download,Smartphone,ArrowRight} from 'lucide-react';
-import {createCloudAPI} from './lib/cloud-api';
-import {CLOUD_ENDPOINT} from './lib/cloud-config';
+import {accountProgress} from './lib/account-progress';
+import {configured} from './lib/account';
 import {SyncEngine,type Comparison,type SyncState} from './lib/sync-engine';
 import {snapshotSummary,type ProgressSnapshot} from './lib/snapshot';
 import type {SyncIdentity} from './lib/sync-crypto';
@@ -12,8 +12,8 @@ export function CloudSync({identity,ready,engineRef,getSnapshot,applySnapshot,va
   const [comparison,setComparison]=useState<Comparison|null>(null),[side,setSide]=useState<'local'|'cloud'|null>(null);
   const [notice,setNotice]=useState('');const dialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{
-    if(!ready||!CLOUD_ENDPOINT)return;
-    const engine=new SyncEngine({identity,api:createCloudAPI(CLOUD_ENDPOINT,identity),storage:localStorage,getSnapshot,applySnapshot,validate,onState:setState,onCompare:value=>{setComparison(value);setSide(null);}});
+    if(!ready||!configured)return;
+    const engine=new SyncEngine({identity,api:accountProgress(),storage:localStorage,getSnapshot,applySnapshot,validate,onState:setState,onCompare:value=>{setComparison(value);setSide(null);}});
     engineRef.current=engine;void engine.sync();
     const refresh=()=>void engine.sync(),visibility=()=>{if(document.visibilityState==='visible')refresh();};
     const interval=setInterval(refresh,30000);window.addEventListener('focus',refresh);window.addEventListener('online',refresh);document.addEventListener('visibilitychange',visibility);
@@ -22,7 +22,7 @@ export function CloudSync({identity,ready,engineRef,getSnapshot,applySnapshot,va
   useEffect(()=>{if(comparison&&!dialog.current?.open)dialog.current?.showModal();if(!comparison&&dialog.current?.open)dialog.current?.close();},[comparison]);
   const busy=state.phase==='syncing';
   const status=state.phase==='disabled'?'未开启':state.phase==='syncing'?'同步中':state.phase==='pending'?'待同步':state.phase==='idle'?'已同步':state.phase==='conflict'?'请选择版本':state.phase==='offline'?'离线待同步':'同步未完成';
-  async function manual(){setNotice('');if(!CLOUD_ENDPOINT){setNotice('云端服务正在连接，请稍后重试');return;}await engineRef.current?.manual();}
+  async function manual(){setNotice('');if(!configured){setNotice('云端服务正在连接，请稍后重试');return;}await engineRef.current?.manual();}
   async function choose(){if(!side)return;await engineRef.current?.choose(side);}
   useEffect(()=>{if(state.phase==='idle')setComparison(null);},[state.phase]);
   function cancel(){if(busy)return;setComparison(null);engineRef.current?.cancelComparison();}

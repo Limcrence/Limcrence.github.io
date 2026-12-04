@@ -1,48 +1,165 @@
-import { useEffect, useState } from 'react';
-import { createRoot } from 'react-dom/client';
-import { BookOpen, ArrowLeft, ArrowRight, LockKeyhole, LoaderCircle } from 'lucide-react';
-import ReviewApp, { initializeLibrary } from './review-app';
-import { base64, decryptLibrary, deriveKey, rememberedKey, REMEMBER_KEY, type Envelope } from './lib/secure';
-import type { Library } from './lib/types';
+import {useEffect,useRef,useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import {ArrowLeft, ArrowRight, BookOpen, LoaderCircle} from 'lucide-react';
+import BookmarkGuide from './bookmark-guide';
+import ReviewApp,{initializeLibrary} from './review-app';
 import {deriveSyncIdentity,type SyncIdentity} from './lib/sync-crypto';
+import {anon,configured,login,newKey,rest,SCHOOL,session,signOut,TERMS,url} from './lib/account';
+import {loadLibrary} from './lib/cloud-library';
+import collector from './lib/collector.js?raw';
 import './reading.css';
 import './daily.css';
+import './membership.css';
+
+type Preview={hash:string;report:number;count:number};
+const pairing=new URLSearchParams(location.search).has('collect') && !!window.opener;
+const settings={page:new URL('?collect=1',location.href).href,url,anon};
+const bookmark='javascript:'+encodeURIComponent('void (function(){'+collector.replace(/^export /gm,'')+'\ncollect('+JSON.stringify(settings)+',readSections);})()');
 
 function Gate(){
-  const [unlocked,setUnlocked]=useState(false),[password,setPassword]=useState(''),[remember,setRemember]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
-  const [syncIdentity,setSyncIdentity]=useState<SyncIdentity|null>(null);
-  async function unlock(value:string,saved?:Uint8Array){
-    setBusy(true);setError('');
-    try{
-      if(!crypto.subtle)throw new Error('请通过 HTTPS 或本地预览打开此页面');
-      const response=await fetch('/reading/library.enc.json');
-      if(!response.ok)throw new Error('题库暂时无法加载，请联网后重试');
-      const envelope=await response.json() as Envelope;
-      const key=saved||await deriveKey(value,envelope);
-      let library:Library;
-      try {library=await decryptLibrary(key,envelope) as Library;}catch {throw new Error(saved?'已保存的解锁信息已失效，请重新输入口令':'口令不正确，请再试一次');}
-      initializeLibrary(library);
-      setSyncIdentity(await deriveSyncIdentity(key));
-      if(remember&&!saved)localStorage.setItem(REMEMBER_KEY,base64(key));
-      setPassword('');setUnlocked(true);
-    }catch(e){setError(e instanceof Error?e.message:'解锁失败，请重试');if(saved)localStorage.removeItem(REMEMBER_KEY);}
-    finally{setBusy(false);}
+  const [auth,setAuth]=useState(session),[accepted,setAccepted]=useState(false),[agree,setAgree]=useState(false);
+  const [key,setKey]=useState(''),[issued,setIssued]=useState(()=>session()?(sessionStorage.getItem('reading-pending-key')||''):'');
+  const [preview,setPreview]=useState<Preview|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+  const [identity,setIdentity]=useState<SyncIdentity|null>(null),[writing,setWriting]=useState(false);
+  const [finished,setFinished]=useState(false);
+  const [imported,setImported]=useState<number|null>(null);
+  const [staged,setStaged]=useState(()=>sessionStorage.getItem('reading-staged')==='yes');
+  const claimKey='reading-import-claim';
+  const expected=useRef(''),lock=useRef(false);
+  const writeTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  useEffect(()=>{
+    if(!pairing)return;
+    const parent=window.opener;
+    function receive(e:MessageEvent){
+      if(e.origin!==SCHOOL || e.source!==parent)return;
+      const d=e.data;
+      if(d?.type==='reading-preview'&&/^[a-f0-9]{64}$/.test(d.hash)&&Number.isSafeInteger(d.report)&&d.report>0&&Number.isInteger(d.count)&&d.count>0&&d.count<=1000){
+        setPreview({hash:d.hash,count:d.count,report:d.report});
+      }else if(d?.type==='reading-error'){
+        clearTimeout(writeTimer.current);setWriting(false);setMessage(String(d.message).slice(0,240));
+      }else if(d?.type==='reading-staged'&&expected.current&&expected.current===d.hash){
+        clearTimeout(writeTimer.current);setWriting(false);expected.current='';sessionStorage.setItem('reading-staged','yes');setStaged(true);
+      }else if(d?.type==='reading-done'&&expected.current&&expected.current===d.hash&&Number.isInteger(d.count)&&d.count>0&&d.count<=1000){
+        clearTimeout(writeTimer.current);expected.current='';setWriting(false);setPreview(null);setFinished(true);setImported(d.count);
+      }
+    }
+    window.addEventListener('message',receive);
+    parent.postMessage({type:'reading-ready'},SCHOOL);
+    return ()=>{window.removeEventListener('message',receive);clearTimeout(writeTimer.current);};
+  },[]);
+  useEffect(()=>{
+    let alive=true;
+    if(auth)rest('reading_consents?select=version&version=eq.'+TERMS).then(rows=>{if(alive&&rows.length)setAccepted(true);}).catch(e=>{if(alive)setMessage(e.message);});
+    return ()=>{alive=false;};
+  },[auth]);
+  async function run(action:()=>Promise<void>){
+    if(lock.current)return;
+    lock.current=true;setBusy(true);setMessage('');
+    try{await action();}catch(e){setMessage(e instanceof Error?e.message:'操作失败，请重试。');}
+    finally{lock.current=false;setBusy(false);}
   }
-  useEffect(()=>{const saved=rememberedKey();if(saved)void unlock('',saved);},[]);
-  useEffect(()=>{if(import.meta.env.PROD&&'serviceWorker'in navigator)void navigator.serviceWorker.register('/reading/sw.js',{scope:'/reading/'}).catch(()=>{});},[]);
-  if(unlocked&&syncIdentity)return <ReviewApp syncIdentity={syncIdentity} lock={()=>{localStorage.removeItem(REMEMBER_KEY);setUnlocked(false);setSyncIdentity(null);}}/>;
-  return <main className="unlock-page">
-    <a className="unlock-back" href="/"><ArrowLeft size={15}/>个人空间</a>
-    <div className="unlock-card"><span className="unlock-icon"><BookOpen size={27} strokeWidth={1.4}/></span><h1>解锁阅读空间</h1>
-      <form onSubmit={e=>{e.preventDefault();void unlock(password);}}>
-        <label htmlFor="access-password">访问口令</label>
-        <input id="access-password" type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete="current-password" autoCapitalize="none" spellCheck={false} required disabled={busy} placeholder="输入口令"/>
-        <label className="remember-unlock"><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)} disabled={busy}/>在这台设备保持解锁</label>
-        {error&&<p className="unlock-error" role="alert">{error}</p>}
-        <button type="submit" className="button primary" disabled={busy||!password}>{busy?<><LoaderCircle className="spin" size={17}/>正在解锁</>:<>解锁<ArrowRight size={17}/></>}</button>
-      </form>
+  async function enter(create:boolean){
+    if(create&&!staged)throw Error('请先读取报告。');
+    let code=create?(sessionStorage.getItem('reading-pending-key')||newKey()):key.trim().toLowerCase();
+    if(create){sessionStorage.setItem('reading-pending-key',code);}
+    let signed;
+    if(create){
+      try{signed=await login(code,true,sessionStorage.getItem(claimKey)||undefined);}catch(original){try{signed=await login(code);}catch{throw original;}}
+    }else signed=await login(code);
+    const material=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('review-notes/'+code)));
+    sessionStorage.setItem('reading-material:'+signed.user.id,JSON.stringify([...material]));
+    if(!create){sessionStorage.removeItem('reading-pending-key');setIssued('');}
+    if(create){setIssued(code);setPreview(null);setFinished(true);setStaged(false);sessionStorage.removeItem('reading-staged');sessionStorage.removeItem(claimKey);}
+    setAuth(signed);setKey('');
+  }
+  async function terms(){
+    if(!agree||!auth)return;
+    try{await rest('reading_consents',{user_id:auth.user.id,version:TERMS});}catch(e){
+      if(!(await rest('reading_consents?select=version&version=eq.'+TERMS)).length)throw e;
+    }
+    setAccepted(true);
+  }
+  async function stage(){
+    if(!configured)throw Error('暂时无法连接错题本，请稍后再试。');
+    if(!preview||!pairing||window.opener.closed)throw Error('请返回学校报告重新点击书签。');
+    const claim=crypto.randomUUID();
+    sessionStorage.setItem(claimKey,claim);
+    const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(claim));
+    const claimHash=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+    expected.current=preview.hash;
+    window.opener.postMessage({type:'reading-stage',hash:preview.hash,claimHash},SCHOOL);
+    setWriting(true);clearTimeout(writeTimer.current);
+    writeTimer.current=setTimeout(()=>{setWriting(false);setMessage('未收到首次导入确认，请重新点击学校页的书签。');},35000);
+  }
+  async function upload(){
+    if(!preview||!accepted||!pairing||window.opener.closed)throw Error('请返回学校报告，重新点击采集书签。');
+    const pass=await rest('rpc/reading_ticket',{body_hash:preview.hash});
+    expected.current=preview.hash;
+    window.opener.postMessage({type:'reading-permit',hash:preview.hash,pass},SCHOOL);
+    setWriting(true);clearTimeout(writeTimer.current);
+    writeTimer.current=setTimeout(()=>{setWriting(false);setMessage('未收到确认。可重试，同一份报告会更新原有记录。');},35000);
+  }
+  async function openReview(){
+    if(!auth||!accepted)return;
+    const bytes=sessionStorage.getItem('reading-material:'+auth.user.id);
+    if(!bytes)throw Error('请退出后使用恢复密钥重新登录。');
+    const {library,unmatched}=await loadLibrary();
+    if(!library.questions.length)throw Error(unmatched?'报告已保存，当前题号或版本尚未收录。':'尚无报告。请先在学校成绩页点击采集书签。');
+    initializeLibrary(library);
+    if(unmatched)setMessage('还有 '+unmatched+' 道题已保存，等待题库收录。');
+    setIdentity(await deriveSyncIdentity(new Uint8Array(JSON.parse(bytes))));
+  }
+  function logout(){
+    if(auth)sessionStorage.removeItem('reading-material:'+auth.user.id);
+    sessionStorage.removeItem('reading-staged');sessionStorage.removeItem(claimKey);setStaged(false);signOut();setAuth(null);setIdentity(null);setKey('');setIssued('');setAgree(false);setAccepted(false);setMessage('');setFinished(false);setImported(null);
+  }
+  if(auth&&identity)return <><ReviewApp accountId={auth.user.id} syncIdentity={identity} lock={logout}/>{message&&<aside className="member-notice" role="status">{message}<button onClick={()=>setMessage('')}>关闭</button></aside>}</>;
+  const waiting=pairing&&!preview&&!finished&&!staged&&!message;
+  const showGuide=!pairing&&!preview&&!staged&&!finished&&!issued&&(!auth||accepted);
+  const title=preview||waiting||staged||imported!==null?'导入阅读报告':'阅读错题本';
+  return <main className="member">
+    <header className="member-header"><a className="unlock-back" href="/"><ArrowLeft size={15}/>个人空间</a></header>
+    <div className={'member-layout'+(showGuide?'':' member-layout--single')}>
+      <section className="member-panel" aria-labelledby="member-title">
+        <span className="unlock-icon"><BookOpen aria-hidden size={27} strokeWidth={1.4}/></span>
+        <h1 id="member-title">{title}</h1>
+        {waiting&&<p role="status">正在读取学校报告，请保持两个页面打开。</p>}
+        {imported!==null&&<p className="member-step" role="status">已导入 {imported} 道题。</p>}
+        {preview&&!auth&&!staged&&<div className="member-step">
+          <p>这份报告有 <strong>{preview.count} 道题</strong>。首次导入会暂存作答和分数，请在 10 分钟内领取密钥。</p>
+          <button className="button primary" disabled={busy||writing} onClick={()=>void run(stage)}>{writing?'正在导入…':'同意暂存并首次导入'}</button>
+        </div>}
+        {!auth&&staged&&<div className="member-step">
+          <button className="button primary" disabled={busy} onClick={()=>void run(()=>enter(true))}>领取账号和恢复密钥</button>
+          <button className="member-quiet" disabled={busy} onClick={()=>{sessionStorage.removeItem(claimKey);sessionStorage.removeItem('reading-staged');setStaged(false);setPreview(null);setMessage('请回到学校成绩页，再点一次书签。');}}>重新读取报告</button>
+        </div>}
+        {!auth&&!waiting&&<div className="member-step member-login"><form onSubmit={e=>{e.preventDefault();void run(()=>enter(false));}}>
+          <label htmlFor="restore">{preview||staged?'已有账号？输入恢复密钥':'恢复密钥'}</label>
+          <input id="restore" type="password" placeholder="xxxxx-xxxxx-xxxxx-xxxxx" autoComplete="current-password" autoCapitalize="none" spellCheck={false} required value={key} onChange={e=>setKey(e.target.value)}/>
+          <button className="button primary" disabled={!key||busy||writing}>{busy&&!preview?'正在登录…':'用密钥登录'}{busy&&!preview?<LoaderCircle className="spin" size={16}/>:<ArrowRight size={16}/>}</button>
+        </form></div>}
+        {issued&&<div className="member-step">
+          <h2>保存恢复密钥</h2><code className="member-key">{issued}</code><p>换设备时用这串密钥登录，请妥善保管。</p>
+          {auth&&<button className="button" onClick={()=>{sessionStorage.removeItem('reading-pending-key');setIssued('');}}>我已保存密钥</button>}
+        </div>}
+        {auth&&!accepted&&<section className="member-step">
+          <h2>使用协议</h2><p className="terms-version">版本 {TERMS}</p>
+          <p>我仅导入本人有权查看的报告，限个人学习使用，尊重学校及题目权利人的使用要求。题号、版本、作答、判分和复习进度将保存至 Supabase，学校登录凭据留在学校站点。</p>
+          <p>解析供复习参考，成绩与判分以学校记录为准。我会保管恢复密钥并备份重要笔记。服务可能中断，运营者依法承担其应承担的责任。</p>
+          <label className="check"><input type="checkbox" checked={agree} onChange={e=>setAgree(e.target.checked)}/>我已阅读并同意本版协议</label>
+          <button className="button primary" disabled={!agree||busy} onClick={()=>void run(terms)}>同意并继续</button>
+        </section>}
+        {auth&&accepted&&!waiting&&<div className="member-step">
+          {preview&&<p>这份报告有 <strong>{preview.count} 道题</strong>。</p>}
+          {preview?<button className="button primary" disabled={busy||writing||!!issued} onClick={()=>void run(upload)}>{writing?'正在导入…':'导入我的错题本'}</button>:
+            <button className="button primary" disabled={busy||!!issued} onClick={()=>void run(openReview)}>进入我的复习 <ArrowRight size={16}/></button>}
+        </div>}
+        {message&&<p role="status" className="member-message">{message}</p>}
+        {auth&&<button className="member-quiet member-signout" disabled={busy||writing} onClick={logout}>退出账号</button>}
+      </section>
+      {showGuide&&<BookmarkGuide href={bookmark}/>}
     </div>
-    <footer className="unlock-footer">Limcrence</footer>
   </main>;
 }
+if(import.meta.env.PROD&&'serviceWorker' in navigator)void navigator.serviceWorker.register('/reading/sw.js',{scope:'/reading/'}).catch(()=>{});
 createRoot(document.getElementById('root')!).render(<Gate/>);

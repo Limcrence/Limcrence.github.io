@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const check=spawnSync(process.execPath,[path.join(root,'node_modules/typescript/bin/tsc'),'--noEmit'],{cwd:root,stdio:'inherit'});if(check.status!==0)process.exit(check.status||1);
 await build({root});
+// The multi-user build retrieves each reader's library through RLS.
+await fs.rm(path.join(root,'dist/reading/library.enc.json'),{force:true});
 const files=[];
 async function walk(directory){for(const item of await fs.readdir(directory,{withFileTypes:true})){const full=path.join(directory,item.name);if(item.isDirectory())await walk(full);else files.push(full);}}
 await walk(path.join(root,'dist'));

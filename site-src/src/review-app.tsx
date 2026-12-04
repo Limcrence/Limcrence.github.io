@@ -21,7 +21,8 @@ export function initializeLibrary(value:Library){
 }
 type Session=ReadingSession;
 
-export default function ReviewApp({lock,syncIdentity}:{lock:()=>void;syncIdentity:SyncIdentity}){
+export default function ReviewApp({lock,syncIdentity,accountId}:{lock:()=>void;syncIdentity:SyncIdentity;accountId?:string}){
+  const scoped=(key:string)=>accountId ? 'reading-account:'+accountId+':'+key : key;
   const [progress,setProgress]=useState<Progress>({});
   const [ready,setReady]=useState(false);
   const [saveError,setSaveError]=useState(false);
@@ -43,42 +44,42 @@ export default function ReviewApp({lock,syncIdentity}:{lock:()=>void;syncIdentit
   const importRef=useRef<HTMLInputElement>(null);
   const persist=useCallback((next:Progress,notify=true)=>{
     progressRef.current=next;setProgress(next);
-    try{localStorage.setItem(PROGRESS_KEY,JSON.stringify({format:'reading-desk-progress-v1',records:Object.values(next)}));setSaveError(false);}catch{setSaveError(true);}
+    try{localStorage.setItem(scoped(PROGRESS_KEY),JSON.stringify({format:'reading-desk-progress-v1',records:Object.values(next)}));setSaveError(false);}catch{setSaveError(true);}
     if(notify)engineRef.current?.localChanged();
   },[]);
   const persistStudy=useCallback((next:StudyState,notify=true)=>{
-    try{localStorage.setItem(STUDY_KEY,JSON.stringify(next));studyRef.current=next;setStudy(next);setSaveError(false);if(notify)engineRef.current?.localChanged();return true;}
+    try{localStorage.setItem(scoped(STUDY_KEY),JSON.stringify(next));studyRef.current=next;setStudy(next);setSaveError(false);if(notify)engineRef.current?.localChanged();return true;}
     catch{setSaveError(true);setToast('学习计划未能保存，请导出备份后重试');return false;}
   },[]);
   const getSnapshot=useCallback(()=>makeSnapshot(progressRef.current,positionRef.current,studyRef.current),[]);
   const applyCloud=useCallback((value:ProgressSnapshot)=>{
     // Save first; a failed local write must not acknowledge a cloud replacement.
-    localStorage.setItem(PROGRESS_KEY,JSON.stringify({format:'reading-desk-progress-v1',records:value.records}));
-    localStorage.setItem('reading-desk-session',JSON.stringify(value.session));
+    localStorage.setItem(scoped(PROGRESS_KEY),JSON.stringify({format:'reading-desk-progress-v1',records:value.records}));
+    localStorage.setItem(scoped('reading-desk-session'),JSON.stringify(value.session));
     const nextStudy=value.study||{...createStudy(studyRef.current.settings.timeZone),settings:studyRef.current.settings};
-    localStorage.setItem(STUDY_KEY,JSON.stringify(nextStudy));studyRef.current=nextStudy;setStudy(nextStudy);
+    localStorage.setItem(scoped(STUDY_KEY),JSON.stringify(nextStudy));studyRef.current=nextStudy;setStudy(nextStudy);
     positionRef.current=value.session;persist(Object.fromEntries(value.records.map(r=>[r.questionId,r])),false);setLastSession(value.session);setSession(value.session);
     if(!value.session)history.replaceState(null,'',location.pathname);
   },[persist]);
   const validateCloud=useCallback((value:unknown)=>validateSnapshot(value,new Set(byId.keys())),[]);
   useEffect(()=>{
     try{
-      const saved=localStorage.getItem(PROGRESS_KEY);
+      const saved=localStorage.getItem(scoped(PROGRESS_KEY));
       if(saved){const parsed=JSON.parse(saved);if(parsed.format!=='reading-desk-progress-v1')throw new Error('format');const records=validateRecords(parsed.records,new Set(byId.keys()));progressRef.current=Object.fromEntries(records.map(r=>[r.questionId,r]));setProgress(progressRef.current);}
-      const savedStudy=localStorage.getItem(STUDY_KEY);if(savedStudy){const next=validateStudy(JSON.parse(savedStudy),new Set(byId.keys()));studyRef.current=next;setStudy(next);}
+      const savedStudy=localStorage.getItem(scoped(STUDY_KEY));if(savedStudy){const next=validateStudy(JSON.parse(savedStudy),new Set(byId.keys()));studyRef.current=next;setStudy(next);}
     }catch{setLoadError(true);}
     setReady(true);
     try{
-      const last=JSON.parse(localStorage.getItem("reading-desk-session")||"null");
+      const last=JSON.parse(localStorage.getItem(scoped("reading-desk-session"))||"null");
       if(last?.ids?.length&&last.ids.every((id:string)=>byId.has(id))&&last.index>=0&&last.index<last.ids.length){setLastSession(last);positionRef.current=last;}
-      const size=Number(localStorage.getItem("reading-desk-font"));if(size>=15&&size<=22)setFontSize(size);
+      const size=Number(localStorage.getItem(scoped("reading-desk-font")));if(size>=15&&size<=22)setFontSize(size);
       const id=new URLSearchParams(location.hash.slice(1)).get("q");const q=id?byId.get(id):null;
       if(q){
         if(last?.ids?.includes(q.id)&&last.ids.every((qid:string)=>byId.has(qid)))setSession({...last,index:last.ids.indexOf(q.id)});
         else{const group=questions.filter(x=>x.exercise_id===q.exercise_id&&(originalWrong(q)?originalWrong(x):q.status==="未作答"?x.status==="未作答":true));setSession({ids:group.map(x=>x.id),index:group.findIndex(x=>x.id===q.id)});}
       }
     }catch{}
-    const onStorage=(e:StorageEvent)=>{if(!e.newValue)return;try{if(e.key===STUDY_KEY){const next=validateStudy(JSON.parse(e.newValue),new Set(byId.keys()));studyRef.current=next;setStudy(next);}else if(e.key===PROGRESS_KEY){const records=validateRecords(JSON.parse(e.newValue).records,new Set(byId.keys()));progressRef.current=Object.fromEntries(records.map(r=>[r.questionId,r]));setProgress(progressRef.current);}else return;engineRef.current?.localChanged();}catch{setLoadError(true);}};
+    const onStorage=(e:StorageEvent)=>{if(!e.newValue)return;try{if(e.key===scoped(STUDY_KEY)){const next=validateStudy(JSON.parse(e.newValue),new Set(byId.keys()));studyRef.current=next;setStudy(next);}else if(e.key===scoped(PROGRESS_KEY)){const records=validateRecords(JSON.parse(e.newValue).records,new Set(byId.keys()));progressRef.current=Object.fromEntries(records.map(r=>[r.questionId,r]));setProgress(progressRef.current);}else return;engineRef.current?.localChanged();}catch{setLoadError(true);}};
     window.addEventListener('storage',onStorage);return()=>window.removeEventListener('storage',onStorage);
   },[]);
   useEffect(()=>{const timer=setInterval(()=>setClock(Date.now()),60000);return()=>clearInterval(timer);},[]);
@@ -89,7 +90,7 @@ export default function ReviewApp({lock,syncIdentity}:{lock:()=>void;syncIdentit
   },[]);
   useEffect(()=>{
     if(!session)return;
-    try{localStorage.setItem("reading-desk-session",JSON.stringify(session));positionRef.current=session;setLastSession(session);history.replaceState(null,"",`#q=${encodeURIComponent(session.ids[session.index])}`);engineRef.current?.localChanged();}catch{}
+    try{localStorage.setItem(scoped("reading-desk-session"),JSON.stringify(session));positionRef.current=session;setLastSession(session);history.replaceState(null,"",`#q=${encodeURIComponent(session.ids[session.index])}`);engineRef.current?.localChanged();}catch{}
   },[session]);
   useEffect(()=>{if(!toast)return;const timer=setTimeout(()=>setToast(""),3500);return()=>clearTimeout(timer);},[toast]);
   const update=useCallback((op:SaveOperation,_debounced=false)=>{if(loadError){setToast('原进度未能读取，请先导出备份或导入有效进度');return;}persist(applyOperation(progressRef.current,op));},[persist,loadError]);
@@ -115,7 +116,7 @@ export default function ReviewApp({lock,syncIdentity}:{lock:()=>void;syncIdentit
     setView(session?.kind==='daily'?'today':'library');setSession(null);
     try{
       history.replaceState(null,'',location.pathname);
-      if(finished){localStorage.setItem('reading-desk-session','null');positionRef.current=null;setLastSession(null);engineRef.current?.localChanged();}
+      if(finished){localStorage.setItem(scoped('reading-desk-session'),'null');positionRef.current=null;setLastSession(null);engineRef.current?.localChanged();}
     }catch{}
   }
   useEffect(()=>{if(!session&&view==='library')requestAnimationFrame(()=>window.scrollTo(0,libraryScroll.current));},[!!session,view]);
@@ -173,7 +174,7 @@ export default function ReviewApp({lock,syncIdentity}:{lock:()=>void;syncIdentit
   }
   function exportBackup(){
     const data={...getSnapshot(),exportedAt:new Date().toISOString()};
-    const contents=loadError?(localStorage.getItem(PROGRESS_KEY)||'{}'):JSON.stringify(data,null,2);
+    const contents=loadError?(localStorage.getItem(scoped(PROGRESS_KEY))||'{}'):JSON.stringify(data,null,2);
     const url=URL.createObjectURL(new Blob([contents],{type:"application/json"}));
     const a=document.createElement("a");a.href=url;a.download=`阅读错题本-复习进度-${new Date().toISOString().slice(0,10)}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     toolsRef.current?.removeAttribute("open");
@@ -190,7 +191,7 @@ export default function ReviewApp({lock,syncIdentity}:{lock:()=>void;syncIdentit
       </div>
     </header>
     {!session&&<nav className="review-nav" aria-label="复习方式"><button aria-current={view==='today'?'page':undefined} onClick={()=>setView('today')}>今日</button><button aria-current={view==='library'?'page':undefined} onClick={()=>setView('library')}>选题</button></nav>}
-    {session?<Practice library={library} onRedo={redoQuestion} markRemainder={markRemainder} key={`${session.day||'free'}:${session.ids.join(',')}`} session={session} setSession={setSession} progress={progress} update={update} fontSize={fontSize} changeFont={n=>{setFontSize(n);try{localStorage.setItem('reading-desk-font',String(n));}catch{}}} back={back} ready={ready&&!loadError} dailyPlan={study.plans.find(p=>p.day===session.day)} onSubmitted={submitted} onReviewed={reviewed} onSkip={skipDaily}/>
+    {session?<Practice library={library} onRedo={redoQuestion} markRemainder={markRemainder} key={`${session.day||'free'}:${session.ids.join(',')}`} session={session} setSession={setSession} progress={progress} update={update} fontSize={fontSize} changeFont={n=>{setFontSize(n);try{localStorage.setItem(scoped('reading-desk-font'),String(n));}catch{}}} back={back} ready={ready&&!loadError} dailyPlan={study.plans.find(p=>p.day===session.day)} onSubmitted={submitted} onReviewed={reviewed} onSkip={skipDaily}/>
       :view==='today'?plan?<DailyDashboard library={library} study={study} plan={plan} extraPlan={extraPlan} ready={ready&&!loadError} onStart={()=>startDaily(extraPlan||plan)} onMinutes={minutes=>persistStudy({...studyRef.current,settings:{...studyRef.current.settings,minutes},updatedAt:Date.now()})}/>:<main className="workspace-loading" role="status">正在准备…</main>
       :<ExerciseLibrary library={library} progress={progress} filters={filters} onFilters={setFilters} lastSession={lastSession} ready={ready&&!loadError} onPick={start}/>}
     {toast&&<div className="toast" role="status">{toast}</div>}
