@@ -1,10 +1,12 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {ArrowLeft,BookOpen,Check,Download,LockKeyhole,MoreHorizontal,Upload,UserRound,X} from 'lucide-react';
+import {ArrowLeft,ArrowUpRight,BookOpen,Check,Download,LockKeyhole,MoreHorizontal,RefreshCw,Upload,UserRound,X} from 'lucide-react';
+import BookmarkGuide from './bookmark-guide';
 import {Practice} from './practice';
 import {DailyDashboard} from './daily-dashboard';
 import {ExerciseLibrary,initialFilters} from './exercise-library';
 import {CloudSync} from './cloud-sync';
 import {RecoveryKey} from './recovery-key';
+import {SCHOOL} from './lib/account';
 import {applyOperation,mergeProgress,PROGRESS_KEY,validateRecords} from './lib/progress';
 import type {Library,Origin,Progress,Question,SaveOperation} from './lib/types';
 import type {SyncIdentity} from './lib/sync-crypto';
@@ -22,7 +24,7 @@ export function initializeLibrary(value:Library){
 }
 type Session=ReadingSession;
 
-export default function ReviewApp({lock,syncIdentity,accountId,recoveryKey}:{lock:()=>void;syncIdentity:SyncIdentity;accountId?:string;recoveryKey?:string}){
+export default function ReviewApp({lock,syncIdentity,accountId,recoveryKey,bookmarkHref}:{lock:()=>void;syncIdentity:SyncIdentity;accountId?:string;recoveryKey?:string;bookmarkHref:string}){
   const scoped=(key:string)=>accountId ? 'reading-account:'+accountId+':'+key : key;
   const [progress,setProgress]=useState<Progress>({});
   const [ready,setReady]=useState(false);
@@ -44,6 +46,7 @@ export default function ReviewApp({lock,syncIdentity,accountId,recoveryKey}:{loc
   const engineRef=useRef<SyncEngine|null>(null);
   const toolsRef=useRef<HTMLDetailsElement>(null);
   const accountDialog=useRef<HTMLDialogElement>(null);
+  const recordsDialog=useRef<HTMLDialogElement>(null);
   const importRef=useRef<HTMLInputElement>(null);
   const persist=useCallback((next:Progress,notify=true)=>{
     progressRef.current=next;setProgress(next);
@@ -190,6 +193,7 @@ export default function ReviewApp({lock,syncIdentity,accountId,recoveryKey}:{loc
         {syncStatus}
         <CloudSync identity={syncIdentity} ready={ready&&!loadError} engineRef={engineRef} getSnapshot={getSnapshot} applySnapshot={applyCloud} validate={validateCloud}/>
         <details className="tools-menu" ref={toolsRef} data-popover><summary className="icon-button" aria-label="更多操作"><MoreHorizontal size={21}/></summary><div className="dropdown">
+          {accountId&&<button type="button" aria-haspopup="dialog" onClick={()=>{toolsRef.current?.removeAttribute('open');toolsRef.current?.querySelector('summary')?.focus();recordsDialog.current?.showModal();}}><RefreshCw size={16}/>更新答题记录</button>}
           {accountId?<button onClick={()=>{toolsRef.current?.removeAttribute('open');setAccountOpen(true);accountDialog.current?.showModal();}}><UserRound size={16}/>我的账号</button>:<button onClick={lock}><LockKeyhole size={16}/>锁定</button>}
           <button onClick={exportBackup} disabled={!ready}><Download size={16}/>导出备份</button><button onClick={()=>{importRef.current?.click();toolsRef.current?.removeAttribute('open');}} disabled={!ready}><Upload size={16}/>导入备份</button>
         </div></details>
@@ -199,13 +203,28 @@ export default function ReviewApp({lock,syncIdentity,accountId,recoveryKey}:{loc
           <p>退出后，可用恢复密钥重新打开错题本。</p>
           <button className="button" onClick={()=>{accountDialog.current?.close();lock();}}>退出登录</button>
         </dialog>}
+        {accountId&&<dialog ref={recordsDialog} className="account-dialog records-dialog" aria-labelledby="reading-records-title">
+          <header>
+            <h2 id="reading-records-title">更新答题记录</h2>
+            <button type="button" className="icon-button" aria-label="关闭更新答题记录窗口" onClick={()=>recordsDialog.current?.close()}><X size={18}/></button>
+          </header>
+          <ol className="records-steps">
+            <li>等学校批阅后，在学校首页点书签栏里的「采集雅思阅读报告」。</li>
+            <li>选择「已有恢复密钥」，用原来的密钥登录，再点「全部导入」。</li>
+          </ol>
+          <a className="button secondary" href={SCHOOL+'/home'} target="_blank" rel="noopener noreferrer">打开学校首页<ArrowUpRight size={15}/></a>
+          <details className="records-guide">
+            <summary>还没安装采集书签？</summary>
+            <BookmarkGuide href={bookmarkHref}/>
+          </details>
+        </dialog>}
         <input ref={importRef} type="file" accept=".json,application/json" className="visually-hidden" onChange={e=>{if(e.target.files?.[0])void importBackup(e.target.files[0]);e.target.value='';}}/>
       </div>
     </header>
     {!session&&<nav className="review-nav" aria-label="复习方式"><button aria-current={view==='today'?'page':undefined} onClick={()=>setView('today')}>今日</button><button aria-current={view==='library'?'page':undefined} onClick={()=>setView('library')}>选题</button></nav>}
     {session?<Practice library={library} onRedo={redoQuestion} markRemainder={markRemainder} key={`${session.day||'free'}:${session.ids.join(',')}`} session={session} setSession={setSession} progress={progress} update={update} fontSize={fontSize} changeFont={n=>{setFontSize(n);try{localStorage.setItem(scoped('reading-desk-font'),String(n));}catch{}}} back={back} ready={ready&&!loadError} dailyPlan={study.plans.find(p=>p.day===session.day)} onSubmitted={submitted} onReviewed={reviewed} onSkip={skipDaily}/>
       :view==='today'?plan?<DailyDashboard library={library} study={study} plan={plan} extraPlan={extraPlan} ready={ready&&!loadError} onStart={()=>startDaily(extraPlan||plan)} onMinutes={minutes=>persistStudy({...studyRef.current,settings:{...studyRef.current.settings,minutes},updatedAt:Date.now()})}/>:<main className="workspace-loading" role="status">正在准备…</main>
-      :<ExerciseLibrary library={library} progress={progress} filters={filters} onFilters={setFilters} lastSession={lastSession} ready={ready&&!loadError} onPick={start}/>}
+      :<ExerciseLibrary library={library} progress={progress} filters={filters} onFilters={setFilters} lastSession={lastSession} ready={ready&&!loadError} onPick={start} onUpdateRecords={accountId?()=>recordsDialog.current?.showModal():undefined}/>}
     {toast&&<div className="toast" role="status">{toast}</div>}
   </div>;
 }

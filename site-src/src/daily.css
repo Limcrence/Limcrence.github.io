@@ -40,6 +40,8 @@
 
 .library-main { max-width: 1060px; padding: 39px 30px 60px; margin: 0 auto; }
 .library-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 27px; }
+.library-title { display: flex; align-items: center; gap: 16px; }
+.library-update { min-height: 36px; padding: 6px 10px; gap: 6px; color: var(--green-dark); white-space: nowrap; }
 .library-heading h1 { color: #435e3b; font-size: 23px; font-weight: 500; white-space: nowrap; }
 .library-heading h1 small { color: #a1ad93; font-size: 11px; font-weight: 400; margin-left: 10px; }
 .library-search { display: flex; align-items: center; gap: 10px; width: 260px; max-width: 55%; min-height: 39px; border: 1px solid #e0e7d8; border-radius: 7px; padding: 8px 11px; background: #fff; color: #a0af92; }
@@ -47,6 +49,11 @@
 .library-search input::placeholder { color: #a6b29b; }
 .library-search > button { padding: 0; min-width: 20px; min-height: 23px; }
 .library-search:focus-within { border-color: #9eb78c; }
+@media (max-width: 520px) {
+  .library-heading--with-update { flex-direction: column; align-items: stretch; }
+  .library-heading--with-update .library-title { justify-content: space-between; }
+  .library-heading--with-update .library-search { width: 100%; max-width: none; }
+}
 .library-tabs { display: flex; gap: 27px; border-bottom: 1px solid #e0e7d8; }
 .library-tabs > button { min-height: 45px; position: relative; padding: 8px 1px 14px; color: #96a58a; font-size: 12px; white-space: nowrap; border-radius: 0; }
 .library-tabs > button > span { font-size: 9px; margin-left: 7px; color: #b1bba3; }

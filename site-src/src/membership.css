@@ -67,6 +67,16 @@
 .account-dialog header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 13px; }
 .account-dialog h2 { font-size: 19px; font-weight: 500; }
 .account-dialog p { font-size: 13px; line-height: 1.6; margin: 12px 0; }
+.records-dialog { --member-muted: #617158; --member-ink: #365035; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); }
+.records-dialog > header { margin-bottom: 7px; }
+.records-steps { margin: 0 0 16px; padding-left: 20px; color: var(--member-muted); font-size: 13px; line-height: 1.6; }
+.records-steps li + li { margin-top: 6px; }
+.records-dialog > .button { border-radius: 7px; text-decoration: none; }
+.records-guide { margin-top: 15px; border-top: 1px solid var(--line); }
+.records-guide > summary { padding: 11px 0 0; color: var(--green-dark); font-size: 13px; cursor: pointer; }
+.records-guide[open] > summary { margin-bottom: 12px; }
+.records-guide .bookmark-guide { padding: 14px 13px 0; }
+.records-guide :where(.bookmark-guide) p { margin: 0; font-size: 12px; }
 .member-notice { position: fixed; bottom: 12px; left: 12px; z-index: 10; border: 1px solid var(--line); background: #fff; padding: 12px; border-radius: 8px; }
 .member-notice button { margin-left: 10px; }
 

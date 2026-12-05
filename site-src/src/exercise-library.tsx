@@ -1,5 +1,5 @@
 import {useMemo} from 'react';
-import {ArrowRight,Search,SlidersHorizontal,X} from 'lucide-react';
+import {ArrowRight,RefreshCw,Search,SlidersHorizontal,X} from 'lucide-react';
 import {passagePart} from './lib/progress';
 import {displayNumber,shortSource} from './lib/grading';
 import type {Exercise,Library,Progress,Question} from './lib/types';
@@ -19,9 +19,9 @@ function orderWeekly(exercises:Exercise[]){
   return exercises.map(e=>e.source_type==='周测'?weekly[next++]:e);
 }
 
-export function ExerciseLibrary({library,progress,filters,onFilters,lastSession,ready,onPick}:{
+export function ExerciseLibrary({library,progress,filters,onFilters,lastSession,ready,onPick,onUpdateRecords}:{
   library:Library;progress:Progress;filters:LibraryFilters;onFilters:(f:LibraryFilters)=>void;
-  lastSession:ReadingSession|null;ready:boolean;onPick:(questions:Question[])=>void;
+  lastSession:ReadingSession|null;ready:boolean;onPick:(questions:Question[])=>void;onUpdateRecords?:()=>void;
 }){
   const change=(field:keyof LibraryFilters,value:string)=>onFilters({...filters,[field]:value});
   const matches=useMemo(()=>library.questions.filter(q=>{
@@ -48,8 +48,11 @@ export function ExerciseLibrary({library,progress,filters,onFilters,lastSession,
   ];
   const filterCount=['source','sourceName','type','origin'].filter(key=>filters[key as keyof LibraryFilters]!=='all').length;
   return <main className="library-main">
-    <div className="library-heading">
-      <h1>选题 <small>{exercises.length} 篇</small></h1>
+    <div className={`library-heading${onUpdateRecords?' library-heading--with-update':''}`}>
+      <div className="library-title">
+        <h1>选题 <small>{exercises.length} 篇</small></h1>
+        {onUpdateRecords&&<button type="button" className="button secondary library-update" aria-haspopup="dialog" onClick={onUpdateRecords}><RefreshCw size={14}/>更新答题记录</button>}
+      </div>
       <label className="library-search"><Search size={17}/><input aria-label="搜索练习或题目" value={filters.search} onChange={e=>change('search',e.target.value)} placeholder="搜索文章、练习"/>{filters.search&&<button type="button" aria-label="清空搜索" onClick={()=>change('search','')}><X size={15}/></button>}</label>
     </div>
     <div className="library-tabs" role="tablist" aria-label="题目范围">

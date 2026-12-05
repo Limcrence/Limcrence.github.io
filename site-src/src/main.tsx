@@ -181,7 +181,7 @@ function Gate(){
     if(auth)sessionStorage.removeItem('reading-material:'+auth.user.id);
     sessionStorage.removeItem('reading-staged');sessionStorage.removeItem('reading-staged-hash');sessionStorage.removeItem(claimKey);setStaged(false);signOut();setAuth(null);setIdentity(null);setKey('');setIssued('');setAgree(false);setAccepted(false);setMessage('');setFinished(pairing);setImported(null);setProgress(0);completed.current.clear();firstImport.current=false;
   }
-  if(auth&&identity)return <><ReviewApp accountId={auth.user.id} syncIdentity={identity} recoveryKey={issued} lock={logout}/>{message&&<aside className="member-notice" role="status">{message}<button onClick={()=>setMessage('')}>关闭</button></aside>}</>;
+  if(auth&&identity)return <><ReviewApp accountId={auth.user.id} syncIdentity={identity} recoveryKey={issued} bookmarkHref={bookmark} lock={logout}/>{message&&<aside className="member-notice" role="status">{message}<button onClick={()=>setMessage('')}>关闭</button></aside>}</>;
   const waiting=pairing&&!preview&&!finished&&!staged&&!message;
   const showGuide=!pairing&&!preview&&!staged&&!finished&&!issued&&(!auth||accepted);
   const title=imported!==null?'导入完成':pairing?'导入阅读报告':'阅读错题本';
