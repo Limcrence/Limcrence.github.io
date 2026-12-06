@@ -186,6 +186,7 @@ function Gate(){
   const showGuide=!pairing&&!preview&&!staged&&!finished&&!issued&&(!auth||accepted);
   const title=imported!==null?'导入完成':pairing?'导入阅读报告':'阅读错题本';
   const questionCount=batch.reduce((total,item)=>total+item.count,0);
+  const importSummary=<p className="import-summary"><span>已从学校读取 <strong>{batch.length} 份阅读报告</strong>，共 <strong>{questionCount} 道题</strong>。</span></p>;
   const chooseAccount=!auth&&(!!preview||staged);
   const showLogin=!auth&&!waiting&&(!chooseAccount||mode==='existing');
   return <main className="member">
@@ -195,28 +196,27 @@ function Gate(){
         <span className="unlock-icon"><BookOpen aria-hidden size={27} strokeWidth={1.4}/></span>
         <h1 id="member-title">{title}</h1>
         {waiting&&<ProgressLine label="正在读取学校报告，请保持两个页面打开" done={0}/>}
-        {imported!==null&&<p className="import-summary" role="status"><Check size={16}/>已导入 {imported} 道题</p>}
+        {imported!==null&&<p className="import-summary" role="status"><Check size={16}/>已保存 {imported} 道题的答题记录</p>}
         {chooseAccount&&<>
-          {preview&&<p className="import-summary">找到 <strong>{batch.length} 份报告、{questionCount} 道题</strong></p>}
-          <div className="member-modes" role="group" aria-label="账号类型">
-            <button aria-pressed={mode==='new'} disabled={busy} onClick={()=>{setMode('new');setMessage('');}}>第一次导入</button>
-            <button aria-pressed={mode==='existing'} disabled={busy} onClick={()=>{setMode('existing');setMessage('');}}>已有恢复密钥</button>
+          {preview&&importSummary}
+          <div className="member-modes" role="group" aria-label="选择错题本">
+            <button aria-pressed={mode==='new'} disabled={busy} onClick={()=>{setMode('new');setMessage('');}}>第一次使用</button>
+            <button aria-pressed={mode==='existing'} disabled={busy} onClick={()=>{setMode('existing');setMessage('');}}>已有错题本</button>
           </div>
         </>}
-        {chooseAccount&&mode==='new'&&<section className="member-step member-card">
-          <h2>创建错题本账号</h2>
-          <p>创建后请复制恢复密钥，以后用它登录。同意协议后，这批报告会自动导入。</p>
+        {chooseAccount&&mode==='new'&&<div className="member-step member-card">
+          <p>创建错题本后，请保存拿到的恢复密钥，下次用它登录。同意使用协议后，就会导入这批报告。</p>
           <button className="button primary" disabled={busy} onClick={()=>void run(async()=>{
             setLoading({label:'正在暂存首份报告',done:0});
             await enter(true,await stage());
-          })}>创建账号<ArrowRight size={15}/></button>
-        </section>}
+          })}>创建错题本<ArrowRight size={15}/></button>
+        </div>}
         {showLogin&&<div className={'member-step member-login'+(chooseAccount?' member-card':'')}>
-          <p>{chooseAccount?'输入上次领取的密钥，把这批报告加到原来的错题本。':'输入首次导入时领取的恢复密钥，打开你的错题本。'}</p>
+          <p id="member-login-help">{chooseAccount?'输入你第一次使用错题本时保存的恢复密钥。登录后，再确认导入。':'用第一次使用时保存的恢复密钥，打开你的错题本。'}</p>
           <form onSubmit={e=>{e.preventDefault();void run(()=>enter(false));}}>
-            <label htmlFor="restore">恢复密钥</label>
-            <input id="restore" type="password" placeholder="xxxxx-xxxxx-xxxxx-xxxxx" autoComplete="current-password" autoCapitalize="none" spellCheck={false} required value={key} disabled={busy} onChange={e=>setKey(e.target.value)}/>
-            <button className="button primary" disabled={!key.trim()||busy||writing}>用密钥登录<ArrowRight size={15}/></button>
+            <label htmlFor="restore">错题本恢复密钥</label>
+            <input id="restore" type="password" aria-describedby="member-login-help" placeholder="xxxxx-xxxxx-xxxxx-xxxxx" autoComplete="current-password" autoCapitalize="none" spellCheck={false} required value={key} disabled={busy} onChange={e=>setKey(e.target.value)}/>
+            <button className="button primary" disabled={!key.trim()||busy||writing}>{chooseAccount?'登录并继续':'用密钥登录'}<ArrowRight size={15}/></button>
           </form>
         </div>}
         {issued&&<section className="member-step member-card member-recovery">
@@ -234,8 +234,8 @@ function Gate(){
           <button className="button primary" disabled={!agree||busy} onClick={()=>void run(terms)}>{batch.length?'同意协议并导入':'同意并继续'}<ArrowRight size={15}/></button>
         </section>}
         {auth&&accepted&&!waiting&&<div className="member-step">
-          {preview&&(progress||writing?<ProgressLine label={`已导入 ${progress} / ${batch.length} 份报告`} done={progress} total={batch.length}/>:<p className="import-summary">找到 <strong>{batch.length} 份报告、{questionCount} 道题</strong></p>)}
-          {preview?<button className="button primary" disabled={busy||writing} onClick={()=>void run(()=>upload(auth.user.id))}>{writing?'正在导入…':progress?'继续导入':'全部导入'}<ArrowRight size={15}/></button>:
+          {preview&&(progress||writing?<ProgressLine label={`已导入 ${progress} / ${batch.length} 份报告`} done={progress} total={batch.length}/>:importSummary)}
+          {preview?<button className="button primary" disabled={busy||writing} onClick={()=>void run(()=>upload(auth.user.id))}>{writing?'正在导入…':progress?'继续导入':'导入到我的错题本'}<ArrowRight size={15}/></button>:
             <button className="button primary" disabled={busy} onClick={()=>void run(()=>openReview(auth.user.id))}>进入我的复习<ArrowRight size={15}/></button>}
         </div>}
         {loading&&<ProgressLine {...loading}/>}

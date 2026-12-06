@@ -210,7 +210,7 @@ export default function ReviewApp({lock,syncIdentity,accountId,recoveryKey,bookm
           </header>
           <ol className="records-steps">
             <li>等学校批阅后，在学校首页点书签栏里的「采集雅思阅读报告」。</li>
-            <li>选择「已有恢复密钥」，用原来的密钥登录，再点「全部导入」。</li>
+            <li>选「已有错题本」，用原来的密钥登录，再点「导入到我的错题本」。</li>
           </ol>
           <a className="button secondary" href={SCHOOL+'/home'} target="_blank" rel="noopener noreferrer">打开学校首页<ArrowUpRight size={15}/></a>
           <details className="records-guide">
